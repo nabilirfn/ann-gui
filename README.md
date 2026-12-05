@@ -1,12 +1,17 @@
-# ☀️ Solar PV Database & SEDA Comparison
+# ☀️ Solar PV Database: Measured vs SEDA vs DBPG
 
-A Streamlit app that stores on-site solar measurements and shows how far the
-measured power is from the power expected by the SEDA model.
+A Streamlit app that stores on-site solar measurements and compares three power values for every record:
 
-**Measured parameters stored:** Solar Irradiance, PV Temperature, Ambient Temperature,
-Voc, Vmp, Imp, Isc and Power.
+1. **Measured power** on site
+2. **SEDA** estimate
+3. **DBPG model** estimate (bifacial)
 
-## SEDA model used
+**Measured parameters stored:** GTI / Solar Irradiance, PV Temperature, Ambient Temperature,
+Voc, Vmp, Imp, Isc and Power, plus the optional DBPG estimate for each record.
+
+## Models
+
+### SEDA
 
 ```
 P_max    = P_STC × f_mm × f_degrad × f_temp_p × f_g × f_clean × f_unshade
@@ -15,52 +20,78 @@ f_g      = G / 1000
 f_temp_p = 1 + γ_P/100 × (T_pv − 25)
 ```
 
+### DBPG model
+
+```
+P_est(BF, DBPG model) = P_est(MF)(GTI, T_amb) + P_n(BF, front) × DBPG_est(DBPG model)
+
+P_est(MF)(GTI, T_amb) = P_n(BF, front) × (GTI / 1000) × [1 + γ_P/100 × (T_cell − 25)]
+T_cell                = T_amb + (NOCT − 20) / 800 × GTI
+```
+
+The first line is the formula from your project. The second and third lines are the monofacial
+part written out, because the project formula only says that it depends on GTI and ambient
+temperature.
+
 | Symbol | Meaning | Source in the app |
 |---|---|---|
-| P_STC | Module rated power at STC (W) | Sidebar input |
-| f_mm | Module mismatch factor | Sidebar input |
-| f_LID | Light-induced degradation factor | Sidebar input |
-| f_age | Ageing factor | Sidebar input |
+| P_STC | Module rated power at STC (W) | Sidebar (SEDA) |
+| f_mm, f_LID, f_age, f_clean, f_unshade | SEDA loss factors | Sidebar (SEDA) |
 | f_degrad | f_LID × f_age | Derived |
-| f_temp_p | Temperature factor for power | Derived from PV temperature and γ_P |
-| γ_P | Power temperature coefficient (%/°C, negative) | Sidebar input (see module datasheet) |
-| f_g | Irradiance factor, G / 1000 | Derived from the measured irradiance |
-| f_clean | Soiling / cleanliness factor | Sidebar input |
-| f_unshade | Shading factor | Sidebar input |
-| G | Solar irradiance (W/m²) | Measured on site |
-| T_pv | PV module temperature (°C) | Measured on site |
+| f_g | G / 1000 | Derived from measured irradiance |
+| f_temp_p | Temperature factor for power | Derived from measured PV temperature and γ_P |
+| γ_P | Power temperature coefficient (%/°C, negative) | Sidebar (Module) |
+| P_n,front | Nominal front power of the bifacial module (W) | Sidebar (DBPG) |
+| NOCT | Nominal operating cell temperature (°C) | Sidebar (DBPG) |
+| T_cell | Cell temperature estimated from T_amb and GTI | Derived |
+| P_MF | Monofacial power estimate | Derived |
+| DBPG_est | DBPG estimate, as a fraction of P_n,front (for example 0.08) | Saved per record, constant, or linear in GTI |
+| GTI | Irradiance on the module plane (W/m²) | The `irradiance` column |
 
-> The formula you supplied does not define `f_temp_p`. The app uses the standard form
-> `1 + γ_P × (T_pv − 25)`. If your SEDA reference uses a different definition, edit
-> `add_seda_columns()` in `app.py`.
->
-> The default factor values in the sidebar are placeholders. Replace them with the
-> values for your own module, site and SEDA reference.
+### Assumptions to check
+
+- **Monofacial part:** the formula does not say how P_MF is obtained, so the app estimates the cell temperature from
+  ambient temperature with the NOCT relation and applies γ_P. If your project uses another
+  monofacial model, edit `add_estimates()` in `app.py`.
+- **DBPG_est:** treated as a fraction of P_n,front, so the gain term is P_n,front × DBPG_est in watts.
+  If your DBPG model gives the gain in another form, edit the "DBPG model" section in `add_estimates()`.
+- **SEDA temperature factor:** `f_temp_p` is not defined in the formula supplied, so the app uses
+  `1 + γ_P × (T_pv − 25)`.
+- The default parameter values in the sidebar are placeholders. Replace them with your own module and site values.
+
+### DBPG_est source (sidebar)
+
+| Option | Use when |
+|---|---|
+| Value saved with each record | You already have a DBPG estimate for every time step. Put it in the `dbpg_est` column. |
+| One constant value | The DBPG model gives a single gain for the whole data set. |
+| Linear in GTI: a + b × GTI | The DBPG model gives a gain that changes with irradiance. |
 
 ## What the app shows
 
-- **Data**: all records with SEDA power, deviation (W) and deviation (%) beside the measured power.
-- **Add Data**: enter one reading (measured power can be taken from Vmp × Imp).
+- **Data**: every record with the measured power, SEDA power, DBPG model power and the deviation of each (W and %).
+- **Add Data**: enter one reading.
 - **Upload CSV**: bulk import (template provided; see `sample_data.csv`).
-- **Measured vs SEDA**:
-  - Agreement indicators: Mean Bias Error, Mean Absolute Error, RMSE, mean deviation (%), R² against the 1:1 line, and measured/SEDA ratio
-  - Measured and SEDA power over time
-  - Measured vs SEDA scatter with 1:1 line
-  - Deviation against irradiance and PV temperature
-  - Distribution of deviation
-  - SEDA factors per record
+- **Measured vs SEDA vs DBPG**:
+  - summary table (Mean Bias Error, Mean Absolute Error, RMSE, mean deviation %, mean absolute deviation %, R² against the 1:1 line, measured/estimate ratio) with the model that has the lowest RMSE highlighted
+  - measured, SEDA and DBPG model power over time
+  - measured vs estimated scatter with a 1:1 line
+  - deviation against irradiance and against PV temperature
+  - distribution of deviation
+  - the DBPG model split into its monofacial part and its bifacial gain part
 
-Changing a sidebar parameter updates every SEDA column and graph straight away, because
-SEDA values are derived when the page loads and are not stored in the database.
+Changing a sidebar parameter updates every estimate and graph straight away, because the
+estimates are derived when the page loads and are not stored in the database.
 
 ## CSV format
 
 ```
-timestamp,irradiance,pv_temp,ambient_temp,voc,vmp,imp,isc,power
-2026-12-01 12:00:00,950,60.2,34.1,20.4,16.2,6.6,7.2,106.92
+timestamp,irradiance,pv_temp,ambient_temp,voc,vmp,imp,isc,power,dbpg_est
+2026-12-01 12:00:00,950,60.2,34.1,20.4,16.2,6.6,7.2,106.92,0.09
 ```
 
-`power` is optional. If missing, it is set to Vmp × Imp.
+`power` is optional (if missing it is set to Vmp × Imp). `dbpg_est` is optional and is only used
+when the sidebar source is "Value saved with each record". The values in `sample_data.csv` are for demonstration only.
 
 ## Run locally
 
@@ -73,7 +104,7 @@ streamlit run app.py
 
 1. Push all files to a GitHub repository.
 2. Go to https://share.streamlit.io and sign in with GitHub.
-3. Click **New app**, choose the repository, branch `main` and main file `app.py`.
+3. Click **Create app**, choose the repository, branch `main` and main file `app.py`.
 4. Click **Deploy**.
 
 > **Note:** the SQLite file on Streamlit Community Cloud is not permanent. Data is lost when the
