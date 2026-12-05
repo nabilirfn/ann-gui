@@ -48,6 +48,22 @@ temperature.
 | DBPG_est | DBPG estimate, as a fraction of P_n,front (for example 0.08) | Saved per record, constant, or linear in GTI |
 | GTI | Irradiance on the module plane (W/m²) | The `irradiance` column |
 
+## Module used (datasheet: LR8-66HGD-605M)
+
+| Parameter | Value | Where it is used |
+|---|---|---|
+| P_STC / P_n,front | 605 W | SEDA and DBPG model |
+| Temperature coefficient of Pmax (γ_P) | −0.280 %/°C | SEDA and DBPG model |
+| NOCT | 45 °C (±2 °C) | DBPG model (cell temperature from T_amb) |
+| Bifaciality | 80 ± 5 % | Reference for the DBPG settings |
+| Rear side power gain (datasheet, referenced to the 610 W front) | 5, 10, 15, 20, 25 % | Range for DBPG_est (0.05 to 0.25) |
+
+These are the sidebar defaults. The datasheet does not give f_mm, f_LID, f_age, f_clean, f_unshade or
+the DBPG settings, so those stay as placeholders to replace with your own site values.
+
+Quick check of the monofacial part against the datasheet: at NOCT conditions (800 W/m², 20 °C ambient),
+the model gives 605 × 0.8 × [1 − 0.0028 × (45 − 25)] = 456.9 W, close to the 460.5 W listed for the 605 W module.
+
 ### Assumptions to check
 
 - **Monofacial part:** the formula does not say how P_MF is obtained, so the app estimates the cell temperature from
@@ -57,7 +73,7 @@ temperature.
   If your DBPG model gives the gain in another form, edit the "DBPG model" section in `add_estimates()`.
 - **SEDA temperature factor:** `f_temp_p` is not defined in the formula supplied, so the app uses
   `1 + γ_P × (T_pv − 25)`.
-- The default parameter values in the sidebar are placeholders. Replace them with your own module and site values.
+- The loss factors and DBPG settings in the sidebar are placeholders (see the module table above). Replace them with your own site values.
 
 ### DBPG_est source (sidebar)
 
@@ -91,7 +107,7 @@ timestamp,irradiance,pv_temp,ambient_temp,voc,vmp,imp,isc,power,dbpg_est
 ```
 
 `power` is optional (if missing it is set to Vmp × Imp). `dbpg_est` is optional and is only used
-when the sidebar source is "Value saved with each record". The values in `sample_data.csv` are for demonstration only.
+when the sidebar source is "Value saved with each record". The values in `sample_data.csv` are for demonstration only (a 605 W module on a clear day).
 
 ## Run locally
 

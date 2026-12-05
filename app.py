@@ -194,13 +194,15 @@ st.caption("Record on-site measurements and compare them with the SEDA estimate 
 # ---------- Sidebar: parameters
 with st.sidebar:
     st.header("Model parameters")
-    st.caption("Replace the defaults with the values for your own module and site.")
+    st.caption("Module values (P_STC, γ_P, NOCT) are set from the LR8-66HGD-605M datasheet. "
+               "The loss factors f_mm, f_LID, f_age, f_clean, f_unshade and the DBPG settings are not on the datasheet: "
+               "replace them with your own site values.")
 
     st.subheader("Module")
-    gamma = st.number_input("γ_P : power temperature coefficient (%/°C)", -1.0, 0.0, -0.35, 0.01, format="%.2f")
+    gamma = st.number_input("γ_P : power temperature coefficient (%/°C)", -1.0, 0.0, -0.28, 0.01, format="%.2f")
 
     st.subheader("SEDA model")
-    p_stc = st.number_input("P_STC (W)", min_value=1.0, value=400.0, step=5.0)
+    p_stc = st.number_input("P_STC (W)", min_value=1.0, value=605.0, step=5.0)
     f_mm = st.number_input("f_mm (module mismatch)", 0.5, 1.0, 0.98, 0.001, format="%.3f")
     f_lid = st.number_input("f_LID (light-induced degradation)", 0.5, 1.0, 0.98, 0.001, format="%.3f")
     f_age = st.number_input("f_age (ageing)", 0.5, 1.0, 1.0, 0.001, format="%.3f")
@@ -209,7 +211,7 @@ with st.sidebar:
 
     st.subheader("DBPG model")
     p_n_front = st.number_input("P_n,front : nominal front power of the bifacial module (W)",
-                                min_value=1.0, value=400.0, step=5.0)
+                                min_value=1.0, value=605.0, step=5.0)
     noct = st.number_input("NOCT (°C), used to get cell temperature from T_amb", 30.0, 60.0, 45.0, 0.5)
     mode_label = st.radio(
         "Source of DBPG_est",
@@ -217,7 +219,7 @@ with st.sidebar:
     )
     dbpg_const, dbpg_a, dbpg_b = 0.0, 0.0, 0.0
     if mode_label == "One constant value":
-        dbpg_const = st.number_input("DBPG_est (fraction, e.g. 0.08)", -0.5, 1.0, 0.08, 0.005, format="%.3f")
+        dbpg_const = st.number_input("DBPG_est (fraction, e.g. 0.10). Datasheet rear gain range: 0.05 to 0.25", -0.5, 1.0, 0.10, 0.005, format="%.3f")
     elif mode_label.startswith("Linear"):
         dbpg_a = st.number_input("a (fraction)", -0.5, 1.0, 0.0, 0.005, format="%.3f")
         dbpg_b = st.number_input("b (fraction per W/m²)", -0.01, 0.01, 0.0001, 0.00001, format="%.5f")
