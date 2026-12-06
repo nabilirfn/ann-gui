@@ -13,8 +13,7 @@ SEDA:
 
 DBPG model:
     P_est^(BF,DBPG model) = P_est^(MF)(GTI, T_amb) + P_n^(BF,front) x DBPG_est^(DBPG model)
-    P_est^(MF)            = P_n^(BF,front) x (GTI / 1000) x [1 + gamma_P/100 x (T_cell - 25)]
-    T_cell                = T_amb + (NOCT - 20) / 800 x GTI
+    P_est^(MF)            = P_n^(BF,front) x (GTI / 1000) x [1 + gamma_P/100 x (T_pv - 25)]
 """
 import sqlite3
 from datetime import datetime
