@@ -109,6 +109,20 @@ timestamp,irradiance,pv_temp,ambient_temp,voc,vmp,imp,isc,power,dbpg_est
 `power` is optional (if missing it is set to Vmp × Imp). `dbpg_est` is optional and is only used
 when the sidebar source is "Value saved with each record". The values in `sample_data.csv` are for demonstration only (a 605 W module on a clear day).
 
+## Excel report
+
+The **Data** tab and the **Measured vs SEDA vs DBPG** tab each have a **Download Excel report (.xlsx)** button.
+It is meant for use after the measurements are saved and the estimates are shown. The file contains:
+
+| Sheet | Content |
+|---|---|
+| Data | Every record in the selected date range: measurements, SEDA power, DBPG model power and the deviation of each (W and %) |
+| Summary | Mean Bias Error, Mean Absolute Error, RMSE, deviation (%), R² and measured/estimate ratio for SEDA and the DBPG model, with the lowest RMSE named |
+| Parameters | The sidebar values used for the estimates (module datasheet values, site factors and DBPG settings) |
+| Chart | Line chart of measured, SEDA and DBPG model power over time |
+
+The Data tab button follows the date range you pick. The button in the comparison tab exports all records.
+
 ## Keep your data permanently (PostgreSQL / Supabase)
 
 Streamlit Community Cloud erases files saved by the app whenever the app restarts, sleeps or is
@@ -133,7 +147,7 @@ warning that the database is temporary.
    DATABASE_URL = "postgresql://postgres.xxxxxxxx:YOUR_PASSWORD@aws-0-xx-xxxx-x.pooler.supabase.com:5432/postgres"
    ```
 
-5. Save, then reboot the app. The table is created automatically on the first run.
+5. Save, then reboot the app. The app connects with `sslmode=prefer` (set in `get_engine()` in `app.py`). The table is created automatically on the first run.
 6. Upload your CSV once through the **Upload CSV** tab. From then on the data stays, even after restarts and redeploys.
 
 Notes:

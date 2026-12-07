@@ -17,12 +17,16 @@ DBPG model:
     T_cell                = T_amb + (NOCT - 20) / 800 x GTI
 """
 from datetime import datetime
+from io import BytesIO
 
 import numpy as np
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
+from openpyxl.chart import LineChart, Reference
+from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.utils import get_column_letter
 from sqlalchemy import create_engine, inspect, text
 
 DB_PATH = "solar_data.db"
@@ -81,7 +85,8 @@ def get_engine():
     except Exception:
         url = None
     if url:
-        return create_engine(_normalise_url(url), pool_pre_ping=True), True
+        return create_engine(_normalise_url(url), pool_pre_ping=True,
+                             connect_args={"sslmode": "prefer"}), True
     return create_engine(f"sqlite:///{DB_PATH}"), False
 
 
@@ -206,6 +211,105 @@ def long_models(df: pd.DataFrame) -> pd.DataFrame:
         part["Model"] = name
         parts.append(part)
     return pd.concat(parts, ignore_index=True)
+
+
+# ---------------------------------------------------------------- Excel export
+DATA_ORDER = ["id", "timestamp", "irradiance", "pv_temp", "ambient_temp", "voc", "vmp", "imp", "isc",
+              "power", "p_seda", "dev_seda", "dev_seda_pct",
+              "p_mf", "dbpg_used", "p_gain", "p_dbpg", "dev_dbpg", "dev_dbpg_pct"]
+
+PARAM_INFO = [  # key, label, source
+    ("gamma", "γ_P : power temperature coefficient (%/°C)", "Module datasheet"),
+    ("p_stc", "P_STC (W)", "Module datasheet"),
+    ("p_n_front", "P_n,front (W)", "Module datasheet"),
+    ("noct", "NOCT (°C)", "Module datasheet"),
+    ("f_mm", "f_mm (module mismatch)", "Site value"),
+    ("f_lid", "f_LID (light-induced degradation)", "Site value"),
+    ("f_age", "f_age (ageing)", "Site value"),
+    ("f_clean", "f_clean (soiling / cleanliness)", "Site value"),
+    ("f_unshade", "f_unshade (shading)", "Site value"),
+    ("dbpg_mode", "DBPG_est source", "DBPG model setting"),
+    ("dbpg_const", "DBPG_est constant (fraction)", "DBPG model setting"),
+    ("dbpg_a", "DBPG_est a (fraction)", "DBPG model setting"),
+    ("dbpg_b", "DBPG_est b (fraction per W/m²)", "DBPG model setting"),
+]
+MODE_TEXT = {"column": "Value saved with each record", "constant": "One constant value",
+             "linear": "Linear in GTI: a + b × GTI"}
+
+
+def build_excel(df: pd.DataFrame, params: dict) -> bytes:
+    """Write the records, the estimates, the agreement indicators and the parameters used to an .xlsx file."""
+    data = df[DATA_ORDER[1:]].rename(columns=LABELS)  # the database ID is left out of the workbook
+
+    summaries = {
+        "SEDA": error_summary(df, "p_seda", "dev_seda", "dev_seda_pct"),
+        "DBPG model": error_summary(df, "p_dbpg", "dev_dbpg", "dev_dbpg_pct"),
+    }
+    if all(summaries.values()):
+        summary = pd.DataFrame(summaries)
+        rmse = {k: v["RMSE (W)"] for k, v in summaries.items()}
+        best = min(rmse, key=rmse.get)
+    else:
+        summary = pd.DataFrame({"Note": ["No estimate above zero (for example, no daytime records)."]})
+        best = None
+
+    param_rows = []
+    for key, label, source in PARAM_INFO:
+        value = MODE_TEXT[params[key]] if key == "dbpg_mode" else params[key]
+        param_rows.append({"Parameter": label, "Value": value, "Source": source})
+    param_df = pd.DataFrame(param_rows)
+
+    buf = BytesIO()
+    with pd.ExcelWriter(buf, engine="openpyxl", datetime_format="yyyy-mm-dd hh:mm:ss") as xw:
+        data.to_excel(xw, sheet_name="Data", index=False)
+        summary.to_excel(xw, sheet_name="Summary", index_label="Indicator")
+        param_df.to_excel(xw, sheet_name="Parameters", index=False)
+        wb = xw.book
+
+        header_fill = PatternFill("solid", fgColor="1F4E78")
+        header_font = Font(bold=True, color="FFFFFF")
+        for ws in (wb["Data"], wb["Summary"], wb["Parameters"]):
+            for cell in ws[1]:
+                cell.fill, cell.font = header_fill, header_font
+                cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+            for col in ws.columns:
+                width = max(len(str(c.value)) if c.value is not None else 0 for c in col)
+                ws.column_dimensions[get_column_letter(col[0].column)].width = min(max(width + 2, 12), 34)
+            ws.freeze_panes = "A2"
+
+        wsd = wb["Data"]
+        wsd.row_dimensions[1].height = 45
+        for row in wsd.iter_rows(min_row=2, min_col=2):
+            for cell in row:
+                cell.number_format = "0.00"
+        for row in wb["Summary"].iter_rows(min_row=2, min_col=2):
+            for cell in row:
+                cell.number_format = "0.000"
+        if best:
+            ws = wb["Summary"]
+            ws.cell(row=ws.max_row + 2, column=1, value="Lowest RMSE").font = Font(bold=True)
+            ws.cell(row=ws.max_row, column=2, value=best)
+
+        # Line chart: measured, SEDA and DBPG model power over time
+        n = len(data)
+        if n >= 1:
+            chart = LineChart()
+            chart.title = "Measured, SEDA and DBPG model power"
+            chart.y_axis.title = "Power (W)"
+            chart.x_axis.title = "Time"
+            chart.x_axis.number_format = "dd-mmm hh:mm"
+            chart.x_axis.delete = False
+            chart.y_axis.delete = False
+            chart.height, chart.width = 9, 22
+            for name in (LABELS["power"], LABELS["p_seda"], LABELS["p_dbpg"]):
+                col = list(data.columns).index(name) + 1
+                chart.add_data(Reference(wsd, min_col=col, min_row=1, max_row=n + 1), titles_from_data=True)
+            chart.set_categories(Reference(wsd, min_col=1, min_row=2, max_row=n + 1))
+            wb.create_sheet("Chart").add_chart(chart, "A1")
+    return buf.getvalue()
+
+
+EXCEL_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
 # ---------------------------------------------------------------- Page
@@ -372,12 +476,13 @@ with tab_view:
         m3.metric("Max SEDA power (W)", f"{fdf['p_seda'].max():.1f}")
         m4.metric("Max DBPG model power (W)", f"{fdf['p_dbpg'].max():.1f}")
 
-        order = ["id", "timestamp", "irradiance", "pv_temp", "ambient_temp", "voc", "vmp", "imp", "isc",
-                 "power", "p_seda", "dev_seda", "dev_seda_pct",
-                 "p_mf", "dbpg_used", "p_gain", "p_dbpg", "dev_dbpg", "dev_dbpg_pct"]
-        st.dataframe(fdf[order].rename(columns=LABELS), width="stretch", hide_index=True)
-        st.download_button("⬇️ Download all columns (CSV)", fdf.to_csv(index=False),
-                           "solar_data_three_way.csv", "text/csv")
+        st.dataframe(fdf[DATA_ORDER].rename(columns=LABELS), width="stretch", hide_index=True)
+        b1, b2 = st.columns(2)
+        b1.download_button("⬇️ Download all columns (CSV)", fdf.to_csv(index=False),
+                           "solar_data_three_way.csv", "text/csv", key="dl_csv")
+        b2.download_button("📊 Download Excel report (.xlsx)", build_excel(fdf, params),
+                           f"bifacial_pv_power_output_{datetime.now():%Y%m%d_%H%M}.xlsx", EXCEL_MIME,
+                           key="dl_xlsx_data")
 
         with st.expander("🗑️ Delete records"):
             ids = st.multiselect("Select IDs to delete", fdf["id"].tolist())
@@ -390,6 +495,10 @@ with tab_compare:
     if df.empty:
         st.info("No data to display.")
     else:
+        st.download_button("📊 Download Excel report (.xlsx)", build_excel(df, params),
+                           f"bifacial_pv_power_output_{datetime.now():%Y%m%d_%H%M}.xlsx", EXCEL_MIME,
+                           key="dl_xlsx_compare")
+
         # --- Summary table
         st.subheader("Which estimate is closer to the site?")
         summaries = {
