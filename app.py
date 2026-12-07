@@ -13,9 +13,9 @@ SEDA:
 
 DBPG model:
     P_est^(BF,DBPG model) = P_est^(MF)(GTI, T_amb) + P_n^(BF,front) x DBPG_est^(DBPG model)
-    P_est^(MF)            = P_n^(BF,front) x (GTI / 1000) x [1 + gamma_P/100 x (T_pv - 25)]
+    P_est^(MF)            = P_n^(BF,front) x (GTI / 1000) x [1 + gamma_P/100 x (T_cell - 25)]
+    T_cell                = T_amb + (NOCT - 20) / 800 x GTI
 """
-import sqlite3
 from datetime import datetime
 
 import numpy as np
@@ -23,6 +23,7 @@ import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
+from sqlalchemy import create_engine, inspect, text
 
 DB_PATH = "solar_data.db"
 
@@ -61,55 +62,79 @@ COLORS = {"Measured": "#636EFA", "SEDA": "#EF553B", "DBPG model": "#00A67E"}
 
 
 # ---------------------------------------------------------------- Database
-def get_conn():
-    return sqlite3.connect(DB_PATH)
+# Permanent storage: add DATABASE_URL (PostgreSQL, e.g. Supabase) to the Streamlit secrets.
+# Without it the app falls back to a local SQLite file, which Streamlit Cloud erases on restart.
+def _normalise_url(url: str) -> str:
+    url = url.strip()
+    if url.startswith("postgres://"):
+        url = "postgresql://" + url[len("postgres://"):]
+    if url.startswith("postgresql://"):
+        url = "postgresql+psycopg2://" + url[len("postgresql://"):]
+    return url
+
+
+@st.cache_resource
+def get_engine():
+    """Returns (engine, is_permanent)."""
+    try:
+        url = st.secrets["DATABASE_URL"]
+    except Exception:
+        url = None
+    if url:
+        return create_engine(_normalise_url(url), pool_pre_ping=True), True
+    return create_engine(f"sqlite:///{DB_PATH}"), False
 
 
 def init_db():
-    with get_conn() as conn:
-        conn.execute(
-            """
+    engine, _ = get_engine()
+    pk = "BIGSERIAL PRIMARY KEY" if engine.dialect.name == "postgresql" else "INTEGER PRIMARY KEY AUTOINCREMENT"
+    with engine.begin() as conn:
+        conn.execute(text(
+            f"""
             CREATE TABLE IF NOT EXISTS solar_data (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                timestamp TEXT NOT NULL,
-                irradiance REAL,
-                pv_temp REAL,
-                ambient_temp REAL,
-                voc REAL,
-                vmp REAL,
-                imp REAL,
-                isc REAL,
-                power REAL,
-                dbpg_est REAL
+                id {pk},
+                "timestamp" TEXT NOT NULL,
+                irradiance FLOAT,
+                pv_temp FLOAT,
+                ambient_temp FLOAT,
+                voc FLOAT,
+                vmp FLOAT,
+                imp FLOAT,
+                isc FLOAT,
+                power FLOAT,
+                dbpg_est FLOAT
             )
             """
-        )
-        # Older database files do not have the dbpg_est column yet
-        existing = [r[1] for r in conn.execute("PRAGMA table_info(solar_data)")]
-        if "dbpg_est" not in existing:
-            conn.execute("ALTER TABLE solar_data ADD COLUMN dbpg_est REAL")
+        ))
+    # Older databases do not have the dbpg_est column yet
+    existing = [c["name"] for c in inspect(engine).get_columns("solar_data")]
+    if "dbpg_est" not in existing:
+        with engine.begin() as conn:
+            conn.execute(text("ALTER TABLE solar_data ADD COLUMN dbpg_est FLOAT"))
 
 
 def insert_many(df: pd.DataFrame):
+    engine, _ = get_engine()
     df = df.copy()
     for c in NUM_COLS:
         if c not in df.columns:
             df[c] = np.nan
     df["timestamp"] = pd.to_datetime(df["timestamp"]).dt.strftime("%Y-%m-%d %H:%M:%S")
-    with get_conn() as conn:
-        df[["timestamp"] + NUM_COLS].to_sql("solar_data", conn, if_exists="append", index=False)
+    df[["timestamp"] + NUM_COLS].to_sql("solar_data", engine, if_exists="append", index=False)
 
 
 def load_data() -> pd.DataFrame:
-    with get_conn() as conn:
-        df = pd.read_sql("SELECT * FROM solar_data ORDER BY timestamp", conn)
+    engine, _ = get_engine()
+    with engine.connect() as conn:
+        df = pd.read_sql(text('SELECT * FROM solar_data ORDER BY "timestamp"'), conn)
     df["timestamp"] = pd.to_datetime(df["timestamp"])
     return df
 
 
 def delete_rows(ids):
-    with get_conn() as conn:
-        conn.executemany("DELETE FROM solar_data WHERE id = ?", [(int(i),) for i in ids])
+    engine, _ = get_engine()
+    with engine.begin() as conn:
+        conn.execute(text("DELETE FROM solar_data WHERE id = :id"), [{"id": int(i)} for i in ids])
 
 
 # ---------------------------------------------------------------- Models
@@ -192,6 +217,11 @@ st.caption("Record on-site measurements and compare them with the SEDA estimate 
 
 # ---------- Sidebar: parameters
 with st.sidebar:
+    if get_engine()[1]:
+        st.success("Database: permanent (PostgreSQL). Your data is kept.")
+    else:
+        st.warning("Database: temporary file. Data is erased when the app restarts. "
+                   "See the README to set up permanent storage.")
     st.header("Model parameters")
     st.caption("Module values (P_STC, γ_P, NOCT) are set from the LR8-66HGD-605M datasheet. "
                "The loss factors f_mm, f_LID, f_age, f_clean, f_unshade and the DBPG settings are not on the datasheet: "

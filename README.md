@@ -109,6 +109,43 @@ timestamp,irradiance,pv_temp,ambient_temp,voc,vmp,imp,isc,power,dbpg_est
 `power` is optional (if missing it is set to Vmp × Imp). `dbpg_est` is optional and is only used
 when the sidebar source is "Value saved with each record". The values in `sample_data.csv` are for demonstration only (a 605 W module on a clear day).
 
+## Keep your data permanently (PostgreSQL / Supabase)
+
+Streamlit Community Cloud erases files saved by the app whenever the app restarts, sleeps or is
+redeployed. Without a database outside the app, the local `solar_data.db` file is lost each time.
+
+The app switches to permanent storage as soon as it finds a `DATABASE_URL` in the Streamlit secrets.
+The sidebar then shows **"Database: permanent (PostgreSQL)"**. Without it, the sidebar shows a
+warning that the database is temporary.
+
+### Setup with Supabase (free plan)
+
+1. Create an account and a new project at https://supabase.com. Write down the database password.
+2. In the project, open **Connect** (or Project Settings, then Database) and copy the **connection pooler**
+   string for PostgreSQL (Session pooler or Transaction pooler). Use the pooler string, not the direct
+   connection: Streamlit Cloud cannot reach the direct connection because it only uses IPv4.
+3. Put your password into the string. If the password has special characters such as `@`, `:` or `/`,
+   replace them with their URL-encoded form (`@` becomes `%40`, `:` becomes `%3A`, `/` becomes `%2F`),
+   or reset the password to letters and numbers only.
+4. In Streamlit, open your app, then **Manage app**, then **Settings**, then **Secrets**, and paste:
+
+   ```toml
+   DATABASE_URL = "postgresql://postgres.xxxxxxxx:YOUR_PASSWORD@aws-0-xx-xxxx-x.pooler.supabase.com:5432/postgres"
+   ```
+
+5. Save, then reboot the app. The table is created automatically on the first run.
+6. Upload your CSV once through the **Upload CSV** tab. From then on the data stays, even after restarts and redeploys.
+
+Notes:
+
+- `requirements.txt` already includes `sqlalchemy` and `psycopg2-binary`. Commit the updated file with `app.py`.
+- Never put the database password in `app.py` or in GitHub. Keep it only in the Streamlit secrets.
+- Free Supabase projects can be paused after about a week without activity. Open the Supabase dashboard
+  and restore the project if that happens. The data is kept while paused.
+- To run locally with the same database, create `.streamlit/secrets.toml` with the same `DATABASE_URL` line.
+  This file is already listed in `.gitignore`.
+- Keep downloading a CSV backup from the **Data** tab from time to time.
+
 ## Run locally
 
 ```bash
@@ -123,15 +160,13 @@ streamlit run app.py
 3. Click **Create app**, choose the repository, branch `main` and main file `app.py`.
 4. Click **Deploy**.
 
-> **Note:** the SQLite file on Streamlit Community Cloud is not permanent. Data is lost when the
-> app restarts or is redeployed. Use the CSV download buttons as a backup, or connect an
-> external database (for example Supabase or PostgreSQL) for permanent storage.
+> **Note:** without the permanent database above, data is lost on every restart or redeploy.
 
 ## Project files
 
 ```
 app.py            Streamlit application
-requirements.txt  Python dependencies
+requirements.txt  Python dependencies (includes the database drivers)
 sample_data.csv   Example data for upload
 README.md         This file
 .gitignore        Keeps the local database out of GitHub
