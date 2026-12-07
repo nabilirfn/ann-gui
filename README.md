@@ -109,6 +109,16 @@ timestamp,irradiance,pv_temp,ambient_temp,voc,vmp,imp,isc,power,dbpg_est
 `power` is optional (if missing it is set to Vmp × Imp). `dbpg_est` is optional and is only used
 when the sidebar source is "Value saved with each record". The values in `sample_data.csv` are for demonstration only (a 605 W module on a clear day).
 
+## Time zone
+
+All times in the app are **Malaysia time (UTC+8)**, even though Streamlit Cloud runs on UTC.
+
+- The **Add Data** form pre-fills the date and time with the current Malaysia time.
+- Whatever time you pick is saved and shown as Malaysia time, with no shifting. The time columns and chart axes are labelled "Malaysia, UTC+8".
+- In an uploaded CSV, plain timestamps such as `2026-12-01 13:00:00` are read as Malaysia time. A timestamp that
+  carries a time zone (for example `2026-12-01T05:00:00Z`) is converted to Malaysia time.
+- Excel file names use Malaysia time.
+
 ## Excel report
 
 The **Data** tab and the **Measured vs SEDA vs DBPG** tab each have a **Download Excel report (.xlsx)** button.

@@ -17,6 +17,7 @@ DBPG model:
     T_cell                = T_amb + (NOCT - 20) / 800 x GTI
 """
 from datetime import datetime
+from zoneinfo import ZoneInfo
 from io import BytesIO
 
 import numpy as np
@@ -31,11 +32,21 @@ from sqlalchemy import create_engine, inspect, text
 
 DB_PATH = "solar_data.db"
 
+# All times in this app are Malaysia time (UTC+8). The Streamlit server itself runs on UTC.
+MY_TZ = ZoneInfo("Asia/Kuala_Lumpur")
+
+
+def now_my() -> datetime:
+    """Current Malaysia time as a plain (timezone-free) datetime."""
+    return datetime.now(MY_TZ).replace(tzinfo=None)
+
+
+
 NUM_COLS = ["irradiance", "pv_temp", "ambient_temp", "voc", "vmp", "imp", "isc", "power", "dbpg_est"]
 
 LABELS = {
     "id": "ID",
-    "timestamp": "Time",
+    "timestamp": "Time (Malaysia, UTC+8)",
     "irradiance": "GTI / Irradiance (W/m²)",
     "pv_temp": "PV Temperature (°C)",
     "ambient_temp": "Ambient Temperature (°C)",
@@ -124,7 +135,10 @@ def insert_many(df: pd.DataFrame):
     for c in NUM_COLS:
         if c not in df.columns:
             df[c] = np.nan
-    df["timestamp"] = pd.to_datetime(df["timestamp"]).dt.strftime("%Y-%m-%d %H:%M:%S")
+    ts = pd.to_datetime(df["timestamp"])
+    if getattr(ts.dt, "tz", None) is not None:  # e.g. "2026-12-01T05:00:00Z" (UTC) becomes 13:00 Malaysia time
+        ts = ts.dt.tz_convert(MY_TZ).dt.tz_localize(None)
+    df["timestamp"] = ts.dt.strftime("%Y-%m-%d %H:%M:%S")
     df[["timestamp"] + NUM_COLS].to_sql("solar_data", engine, if_exists="append", index=False)
 
 
@@ -296,7 +310,7 @@ def build_excel(df: pd.DataFrame, params: dict) -> bytes:
             chart = LineChart()
             chart.title = "Measured, SEDA and DBPG model power"
             chart.y_axis.title = "Power (W)"
-            chart.x_axis.title = "Time"
+            chart.x_axis.title = "Time (Malaysia, UTC+8)"
             chart.x_axis.number_format = "dd-mmm hh:mm"
             chart.x_axis.delete = False
             chart.y_axis.delete = False
@@ -382,10 +396,11 @@ tab_view, tab_add, tab_upload, tab_compare = st.tabs(
 # ---------- Add data
 with tab_add:
     st.subheader("Enter one measurement")
+    st.caption(f"Malaysia time now: {now_my():%d %b %Y, %H:%M} (UTC+8). Every time you enter is saved and shown as Malaysia time.")
     with st.form("add_form", clear_on_submit=True):
         c1, c2 = st.columns(2)
-        d = c1.date_input("Date", datetime.now().date())
-        t = c2.time_input("Time", datetime.now().time().replace(microsecond=0))
+        d = c1.date_input("Date", now_my().date())
+        t = c2.time_input("Time (Malaysia time)", now_my().time().replace(second=0, microsecond=0), step=60)
 
         c1, c2, c3 = st.columns(3)
         irr = c1.number_input(LABELS["irradiance"], 0.0, 1500.0, step=1.0)
@@ -412,7 +427,7 @@ with tab_add:
                 "voc": voc, "vmp": vmp, "imp": imp, "isc": isc, "power": power,
                 "dbpg_est": dbpg_in,
             }]))
-            st.success(f"Saved. Measured power = {power:.2f} W")
+            st.success(f"Saved for {d:%d %b %Y}, {t:%H:%M} ({t:%I:%M %p}). Measured power = {power:.2f} W")
 
 # ---------- Upload CSV
 with tab_upload:
@@ -481,7 +496,7 @@ with tab_view:
         b1.download_button("⬇️ Download all columns (CSV)", fdf.to_csv(index=False),
                            "solar_data_three_way.csv", "text/csv", key="dl_csv")
         b2.download_button("📊 Download Excel report (.xlsx)", build_excel(fdf, params),
-                           f"bifacial_pv_power_output_{datetime.now():%Y%m%d_%H%M}.xlsx", EXCEL_MIME,
+                           f"bifacial_pv_power_output_{now_my():%Y%m%d_%H%M}.xlsx", EXCEL_MIME,
                            key="dl_xlsx_data")
 
         with st.expander("🗑️ Delete records"):
@@ -496,7 +511,7 @@ with tab_compare:
         st.info("No data to display.")
     else:
         st.download_button("📊 Download Excel report (.xlsx)", build_excel(df, params),
-                           f"bifacial_pv_power_output_{datetime.now():%Y%m%d_%H%M}.xlsx", EXCEL_MIME,
+                           f"bifacial_pv_power_output_{now_my():%Y%m%d_%H%M}.xlsx", EXCEL_MIME,
                            key="dl_xlsx_compare")
 
         # --- Summary table
@@ -532,7 +547,7 @@ with tab_compare:
         for name, col in (("Measured", "power"), ("SEDA", "p_seda"), ("DBPG model", "p_dbpg")):
             fig.add_trace(go.Scatter(x=df["timestamp"], y=df[col], name=name, mode="lines+markers",
                                      line=dict(color=COLORS[name])))
-        fig.update_layout(yaxis_title="Power (W)", xaxis_title="Time", legend_title="Source")
+        fig.update_layout(yaxis_title="Power (W)", xaxis_title="Time (Malaysia, UTC+8)", legend_title="Source")
         st.plotly_chart(fig, width="stretch")
 
         lm = long_models(df)
