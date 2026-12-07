@@ -1,4 +1,4 @@
-# ☀️ Solar PV Database: Measured vs SEDA vs DBPG
+# ☀️ Solar Bifacial PV Database
 
 A Streamlit app that stores on-site solar measurements and compares three power values for every record:
 
