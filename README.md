@@ -32,7 +32,8 @@ The model follows the sequential order of the DBPG formula file:
    DBPG_est   = φ_Pmax × (G_rear / 1000) × f_temp × f_derate
 5. P_est(BF)  = P_est(MF) + P_n(BF, front) × DBPG_est
 
-f_derate = f_mm × f_LID × f_age × f_clean × f_unshade     (optional SEDA derating factor)
+f_derate = 1 by default (journal baseline, no SEDA losses)
+         = f_mm × f_LID × f_age × f_clean × f_unshade   (only if you tick the option in the sidebar)
 ```
 
 | Symbol | Meaning | Source in the app |
@@ -47,7 +48,7 @@ f_derate = f_mm × f_LID × f_age × f_clean × f_unshade     (optional SEDA der
 | NOCT | Nominal operating cell temperature (°C) | Sidebar (DBPG) |
 | T_cell | Cell temperature: measured, or from the NOCT model | Data (`pv_temp`) or derived |
 | f_temp | Temperature correction factor of the DBPG model | Derived |
-| f_derate | SEDA derating factor, f_mm × f_LID × f_age × f_clean × f_unshade | Sidebar (tick box) |
+| f_derate | Optional SEDA derating factor, f_mm × f_LID × f_age × f_clean × f_unshade. Equal to 1 unless the tick box is on | Sidebar (tick box) |
 | P_MF | Front-side monofacial power | Derived |
 | G_rear | Irradiance reaching the rear side (W/m²) | Derived |
 | φ_Pmax | Bifaciality factor of Pmax | Sidebar (DBPG) |
@@ -61,7 +62,9 @@ f_derate = f_mm × f_LID × f_age × f_clean × f_unshade     (optional SEDA der
 
 - **Cell temperature T_cell:** *Measured PV temperature* uses the `pv_temp` column (default). Records where it is empty or 0 use the
   NOCT model instead, and the app tells you how many. *NOCT model from T_amb and GTI* uses the model for every record.
-- **Apply the SEDA derating factor f_derate:** ticked by default. Untick it to use f_derate = 1.
+- **Also apply the SEDA derating factor f_derate to the DBPG model:** unticked by default, so the DBPG model is the international journal
+  baseline and the SEDA model keeps the Malaysian SEDA factors. Tick it to multiply the DBPG model by f_derate as well.
+  This option never changes the SEDA power.
 
 The comparison tab has a **Step-by-step** panel that shows every step above, with its value, for one chosen record.
 
@@ -88,7 +91,8 @@ the model gives 605 × 0.8 × [1 − 0.0028 × (45 − 25)] = 456.9 W, close to 
   site or installation changes.
 - **Constant α and VF:** they are single values from the sidebar and apply to every record. If you measure albedo or
   the view factor for each time step, the model in `add_estimates()` can be changed to read them from columns.
-- **f_derate:** the DBPG model and SEDA share the same loss factors from the SEDA section of the sidebar.
+- **f_derate:** the SEDA model always uses the loss factors from the SEDA section of the sidebar. The DBPG model uses them only when the tick box is on.
+  With the tick box off, the DBPG model gives 1 / f_derate times the value it gives with the box on.
 - **SEDA temperature factor:** `f_temp_p` is not defined in the formula supplied, so the app uses
   `1 + γ_P × (T_pv − 25)`.
 - The loss factors (f_mm, f_LID, f_age, f_clean, f_unshade) in the sidebar are placeholders. Replace them with your own site values.

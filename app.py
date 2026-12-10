@@ -263,7 +263,7 @@ PARAM_INFO = [  # key, label, source
     ("f_clean", "f_clean (soiling / cleanliness)", "Site value"),
     ("f_unshade", "f_unshade (shading)", "Site value"),
     ("tcell_source", "Cell temperature T_cell source", "DBPG model setting"),
-    ("use_derate", "SEDA derating factor f_derate applied", "DBPG model setting"),
+    ("use_derate", "SEDA derating factor f_derate applied to the DBPG model", "DBPG model setting"),
     ("phi_pmax", "φ_Pmax (bifaciality factor of Pmax)", "Module datasheet (bifaciality 80%)"),
     ("alpha", "α (ground albedo)", "DBPG formula file"),
     ("vf", "VF (rear-side view factor)", "DBPG formula file"),
@@ -391,8 +391,10 @@ with st.sidebar:
              "(empty or 0) fall back to the NOCT model.",
     )
     use_derate = st.checkbox(
-        "Apply the SEDA derating factor f_derate", value=True,
-        help="f_derate = f_mm × f_LID × f_age × f_clean × f_unshade, using the values from the SEDA section above.",
+        "Also apply the SEDA derating factor f_derate to the DBPG model", value=False,
+        help="Off (default): the DBPG model is the journal baseline, without the SEDA losses, and the SEDA model "
+             "keeps its own factors. On: the DBPG model is also multiplied by f_derate = "
+             "f_mm × f_LID × f_age × f_clean × f_unshade.",
     )
     if use_derate:
         st.caption(f"f_derate = {f_mm * f_lid * f_age * f_clean * f_unshade:.4f}")
@@ -667,7 +669,7 @@ with tab_compare:
             steps = pd.DataFrame([
                 ("1", "T_cell (" + t_note + ")", f"{row['t_cell_est']:.2f} °C"),
                 ("2", "f_temp = 1 + γ_P/100 × (T_cell − 25)", f"{row['f_temp']:.4f}"),
-                ("", "f_derate (SEDA derating factor)", f"{row['f_derate']:.4f}"),
+                ("", "f_derate (1.0000 = not applied to the DBPG model)", f"{row['f_derate']:.4f}"),
                 ("3", "P_MF = P_n,front × (GTI / 1000) × f_temp × f_derate", f"{row['p_mf']:.2f} W"),
                 ("4", "G_rear = GTI × α × VF", f"{row['g_rear']:.2f} W/m²"),
                 ("", "DBPG_est = φ_Pmax × (G_rear / 1000) × f_temp × f_derate", f"{row['dbpg_used']:.4f}"),
