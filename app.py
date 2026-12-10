@@ -11,10 +11,14 @@ SEDA:
     f_g      = G / 1000
     f_temp_p = 1 + gamma_P/100 x (T_pv - 25)
 
-DBPG model:
-    P_est^(BF,DBPG model) = P_est^(MF)(GTI, T_amb) + P_n^(BF,front) x DBPG_est^(DBPG model)
-    P_est^(MF)            = P_n^(BF,front) x (GTI / 1000) x [1 + gamma_P/100 x (T_cell - 25)]
-    T_cell                = T_amb + (NOCT - 20) / 800 x GTI
+DBPG model (sequential order):
+    1. T_cell    = measured PV temperature, or T_amb + (NOCT - 20) / 800 x GTI
+    2. f_temp    = 1 + gamma_P/100 x (T_cell - 25)
+    3. P_est^MF  = P_n^(BF,front) x (GTI / 1000) x f_temp x f_derate
+    4. G_rear    = GTI x alpha x VF
+       DBPG_est  = phi_Pmax x (G_rear / 1000) x f_temp x f_derate
+    5. P_est^BF  = P_est^MF + P_n^(BF,front) x DBPG_est
+    f_derate     = f_mm x f_LID x f_age x f_clean x f_unshade   (optional SEDA derating factor)
 """
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -59,9 +63,11 @@ LABELS = {
     "p_seda": "SEDA Power (W)",
     "dev_seda": "SEDA Deviation (W)",
     "dev_seda_pct": "SEDA Deviation (%)",
-    "t_cell_est": "T_cell estimate (°C)",
+    "t_cell_est": "T_cell used (°C)",
+    "f_temp": "f_temp",
+    "g_rear": "G_rear (W/m²)",
     "p_mf": "P_MF estimate (W)",
-    "dbpg_used": "DBPG used (fraction)",
+    "dbpg_used": "DBPG_est (fraction)",
     "p_gain": "DBPG gain term (W)",
     "p_dbpg": "DBPG Model Power (W)",
     "dev_dbpg": "DBPG Deviation (W)",
@@ -171,18 +177,32 @@ def add_estimates(df: pd.DataFrame, p: dict) -> pd.DataFrame:
         * out["f_g"] * p["f_clean"] * p["f_unshade"]
     )
 
-    # ----- DBPG model: monofacial estimate from GTI and ambient temperature ...
-    out["t_cell_est"] = out["ambient_temp"] + (p["noct"] - 20.0) / 800.0 * g
-    f_temp_mf = 1.0 + (p["gamma"] / 100.0) * (out["t_cell_est"] - 25.0)
-    out["p_mf"] = (p["p_n_front"] * out["f_g"] * f_temp_mf).clip(lower=0)
+    # ----- DBPG model (sequential order of the DBPG formula file)
+    # 1. Cell temperature: the measured value when available, otherwise the NOCT model
+    t_noct = out["ambient_temp"] + (p["noct"] - 20.0) / 800.0 * g
+    if p["tcell_source"] == "measured":
+        measured_t = out["pv_temp"].where(out["pv_temp"] > 0)  # empty or zero means "not measured"
+        out["t_cell_est"] = measured_t.fillna(t_noct)
+        out["t_cell_from_model"] = measured_t.isna()
+    else:
+        out["t_cell_est"] = t_noct
+        out["t_cell_from_model"] = True
 
-    # ... plus the bifacial gain term
-    if p["dbpg_mode"] == "column":
-        out["dbpg_used"] = out["dbpg_est"].fillna(0.0)
-    elif p["dbpg_mode"] == "constant":
-        out["dbpg_used"] = p["dbpg_const"]
-    else:  # linear in GTI
-        out["dbpg_used"] = p["dbpg_a"] + p["dbpg_b"] * g
+    # 2. Temperature correction factor
+    out["f_temp"] = 1.0 + (p["gamma"] / 100.0) * (out["t_cell_est"] - 25.0)
+
+    # Optional SEDA derating factor
+    f_derate = (p["f_mm"] * p["f_lid"] * p["f_age"] * p["f_clean"] * p["f_unshade"]) if p["use_derate"] else 1.0
+    out["f_derate"] = f_derate
+
+    # 3. Front-side monofacial power
+    out["p_mf"] = (p["p_n_front"] * (g / 1000.0) * out["f_temp"] * f_derate).clip(lower=0)
+
+    # 4. Rear irradiance and dynamic bifacial power gain (fraction of P_n,front)
+    out["g_rear"] = g * p["alpha"] * p["vf"]
+    out["dbpg_used"] = (p["phi_pmax"] * (out["g_rear"] / 1000.0) * out["f_temp"] * f_derate).clip(lower=0)
+
+    # 5. Total bifacial power
     out["p_gain"] = p["p_n_front"] * out["dbpg_used"]
     out["p_dbpg"] = out["p_mf"] + out["p_gain"]
 
@@ -230,7 +250,7 @@ def long_models(df: pd.DataFrame) -> pd.DataFrame:
 # ---------------------------------------------------------------- Excel export
 DATA_ORDER = ["id", "timestamp", "irradiance", "pv_temp", "ambient_temp", "voc", "vmp", "imp", "isc",
               "power", "p_seda", "dev_seda", "dev_seda_pct",
-              "p_mf", "dbpg_used", "p_gain", "p_dbpg", "dev_dbpg", "dev_dbpg_pct"]
+              "t_cell_est", "f_temp", "p_mf", "g_rear", "dbpg_used", "p_gain", "p_dbpg", "dev_dbpg", "dev_dbpg_pct"]
 
 PARAM_INFO = [  # key, label, source
     ("gamma", "γ_P : power temperature coefficient (%/°C)", "Module datasheet"),
@@ -242,13 +262,17 @@ PARAM_INFO = [  # key, label, source
     ("f_age", "f_age (ageing)", "Site value"),
     ("f_clean", "f_clean (soiling / cleanliness)", "Site value"),
     ("f_unshade", "f_unshade (shading)", "Site value"),
-    ("dbpg_mode", "DBPG_est source", "DBPG model setting"),
-    ("dbpg_const", "DBPG_est constant (fraction)", "DBPG model setting"),
-    ("dbpg_a", "DBPG_est a (fraction)", "DBPG model setting"),
-    ("dbpg_b", "DBPG_est b (fraction per W/m²)", "DBPG model setting"),
+    ("tcell_source", "Cell temperature T_cell source", "DBPG model setting"),
+    ("use_derate", "SEDA derating factor f_derate applied", "DBPG model setting"),
+    ("phi_pmax", "φ_Pmax (bifaciality factor of Pmax)", "Module datasheet (bifaciality 80%)"),
+    ("alpha", "α (ground albedo)", "DBPG formula file"),
+    ("vf", "VF (rear-side view factor)", "DBPG formula file"),
 ]
-MODE_TEXT = {"column": "Value saved with each record", "constant": "One constant value",
-             "linear": "Linear in GTI: a + b × GTI"}
+TEXT_VALUES = {
+    "tcell_source": {"measured": "Measured PV temperature (NOCT model if missing)",
+                     "noct": "NOCT model from T_amb and GTI"},
+    "use_derate": {True: "Yes", False: "No"},
+}
 
 
 def build_excel(df: pd.DataFrame, params: dict) -> bytes:
@@ -269,7 +293,7 @@ def build_excel(df: pd.DataFrame, params: dict) -> bytes:
 
     param_rows = []
     for key, label, source in PARAM_INFO:
-        value = MODE_TEXT[params[key]] if key == "dbpg_mode" else params[key]
+        value = TEXT_VALUES.get(key, {}).get(params[key], params[key])
         param_rows.append({"Parameter": label, "Value": value, "Source": source})
     param_df = pd.DataFrame(param_rows)
 
@@ -359,18 +383,25 @@ with st.sidebar:
     st.subheader("DBPG model")
     p_n_front = st.number_input("P_n,front : nominal front power of the bifacial module (W)",
                                 min_value=1.0, value=605.0, step=5.0)
-    noct = st.number_input("NOCT (°C), used to get cell temperature from T_amb", 30.0, 60.0, 45.0, 0.5)
-    mode_label = st.radio(
-        "Source of DBPG_est",
-        ["Value saved with each record", "One constant value", "Linear in GTI: a + b × GTI"],
+    noct = st.number_input("NOCT (°C), used when T_cell comes from the NOCT model", 30.0, 60.0, 45.0, 0.5)
+    tcell_label = st.radio(
+        "Cell temperature T_cell",
+        ["Measured PV temperature", "NOCT model from T_amb and GTI"],
+        help="Measured PV temperature uses the pv_temp column. Records without a measured value "
+             "(empty or 0) fall back to the NOCT model.",
     )
-    dbpg_const, dbpg_a, dbpg_b = 0.0, 0.0, 0.0
-    if mode_label == "One constant value":
-        dbpg_const = st.number_input("DBPG_est (fraction, e.g. 0.10). Datasheet rear gain range: 0.05 to 0.25", -0.5, 1.0, 0.10, 0.005, format="%.3f")
-    elif mode_label.startswith("Linear"):
-        dbpg_a = st.number_input("a (fraction)", -0.5, 1.0, 0.0, 0.005, format="%.3f")
-        dbpg_b = st.number_input("b (fraction per W/m²)", -0.01, 0.01, 0.0001, 0.00001, format="%.5f")
-    dbpg_mode = {"Value saved with each record": "column", "One constant value": "constant"}.get(mode_label, "linear")
+    use_derate = st.checkbox(
+        "Apply the SEDA derating factor f_derate", value=True,
+        help="f_derate = f_mm × f_LID × f_age × f_clean × f_unshade, using the values from the SEDA section above.",
+    )
+    if use_derate:
+        st.caption(f"f_derate = {f_mm * f_lid * f_age * f_clean * f_unshade:.4f}")
+    phi_pmax = st.number_input("φ_Pmax : bifaciality factor of Pmax", 0.0, 1.0, 0.80, 0.01, format="%.2f",
+                               help="Datasheet bifaciality is 80 ± 5 %, so 0.80.")
+    alpha = st.number_input("α : ground albedo", 0.0, 1.0, 0.25, 0.01, format="%.2f",
+                            help="Reflectance of the ground under the modules, from 0 to 1.")
+    vf = st.number_input("VF : rear-side view factor", 0.0, 1.0, 0.75, 0.01, format="%.2f",
+                         help="Fraction of the ground-reflected light that reaches the rear of the module.")
 
     st.divider()
     with st.expander("Formulas used"):
@@ -379,14 +410,19 @@ with st.sidebar:
         st.latex(r"f_{degrad}=f_{LID}\,f_{age}\qquad f_g=G/1000")
         st.latex(r"f_{temp,p}=1+\gamma_P\,(T_{pv}-25)")
         st.markdown("**DBPG model**")
-        st.latex(r"P_{est}^{BF,DBPG}=P_{est}^{MF}(GTI,T_{amb})+P_{n}^{BF,front}\,DBPG_{est}")
-        st.latex(r"P_{est}^{MF}=P_{n}^{BF,front}\,\frac{GTI}{1000}\,[1+\gamma_P\,(T_{cell}-25)]")
-        st.latex(r"T_{cell}=T_{amb}+\frac{NOCT-20}{800}\,GTI")
+        st.latex(r"1.\;T_{cell}=T_{amb}+\frac{NOCT-20}{800}\,GTI\;\;(\text{or measured }T_{cell})")
+        st.latex(r"2.\;f_{temp}=1+\frac{\gamma_P}{100}\,(T_{cell}-25)")
+        st.latex(r"3.\;P_{est}^{MF}=P_{n}^{BF,front}\,\frac{GTI}{1000}\,f_{temp}\,f_{derate}")
+        st.latex(r"4.\;G_{rear}=GTI\,\alpha\,VF")
+        st.latex(r"DBPG_{est}=\varphi_{Pmax}\,\frac{G_{rear}}{1000}\,f_{temp}\,f_{derate}")
+        st.latex(r"5.\;P_{est}^{BF}=P_{est}^{MF}+P_{n}^{BF,front}\,DBPG_{est}")
+        st.latex(r"f_{derate}=f_{mm}\,f_{LID}\,f_{age}\,f_{clean}\,f_{unshade}")
 
 params = {
     "gamma": gamma, "p_stc": p_stc, "f_mm": f_mm, "f_lid": f_lid, "f_age": f_age,
     "f_clean": f_clean, "f_unshade": f_unshade, "p_n_front": p_n_front, "noct": noct,
-    "dbpg_mode": dbpg_mode, "dbpg_const": dbpg_const, "dbpg_a": dbpg_a, "dbpg_b": dbpg_b,
+    "phi_pmax": phi_pmax, "alpha": alpha, "vf": vf, "use_derate": use_derate,
+    "tcell_source": "measured" if tcell_label.startswith("Measured") else "noct",
 }
 
 tab_view, tab_add, tab_upload, tab_compare = st.tabs(
@@ -430,9 +466,6 @@ with tab_add:
 
         auto_power = st.checkbox("Derive measured power from Vmp × Imp", value=True)
         power_manual = st.number_input("Measured power (W), used when the box above is unticked", 0.0, step=0.1)
-        dbpg_in = st.number_input(
-            "DBPG_est for this record (fraction, e.g. 0.08). Only used when the sidebar source is "
-            "'Value saved with each record'.", -0.5, 1.0, 0.0, 0.005, format="%.3f")
 
         if st.form_submit_button("Save"):
             power = vmp * imp if auto_power else power_manual
@@ -440,7 +473,6 @@ with tab_add:
                 "timestamp": datetime.combine(d, t),
                 "irradiance": irr, "pv_temp": pvt, "ambient_temp": amb,
                 "voc": voc, "vmp": vmp, "imp": imp, "isc": isc, "power": power,
-                "dbpg_est": dbpg_in,
             }]))
             st.success(f"Saved for {d:%d %b %Y}, {t:%H:%M} ({t:%I:%M %p}). Measured power = {power:.2f} W")
 
@@ -449,10 +481,9 @@ with tab_upload:
     st.subheader("Upload CSV data")
     st.write(
         "Required columns: `timestamp, irradiance, pv_temp, ambient_temp, voc, vmp, imp, isc`. "
-        "Optional columns: `power` (if missing, it is taken as Vmp × Imp) and `dbpg_est` "
-        "(DBPG estimate as a fraction, needed only when the sidebar source is 'Value saved with each record')."
+        "Optional column: `power` (if missing, it is taken as Vmp × Imp)."
     )
-    template = pd.DataFrame(columns=["timestamp"] + NUM_COLS)
+    template = pd.DataFrame(columns=["timestamp"] + [c for c in NUM_COLS if c != "dbpg_est"])
     st.download_button("⬇️ Download CSV template", template.to_csv(index=False), "template_solar.csv", "text/csv")
 
     file = st.file_uploader("Choose a CSV file", type="csv")
@@ -480,10 +511,10 @@ with tab_upload:
 raw = load_data()
 df = add_estimates(raw, params) if not raw.empty else raw
 
-if not df.empty and dbpg_mode == "column" and df["dbpg_est"].isna().any():
-    st.warning(
-        f"{int(df['dbpg_est'].isna().sum())} record(s) have no DBPG_est saved. "
-        "They are treated as 0 in the DBPG model. Choose another DBPG source in the sidebar, or add the values."
+if not df.empty and params["tcell_source"] == "measured" and df["t_cell_from_model"].any():
+    st.info(
+        f"{int(df['t_cell_from_model'].sum())} record(s) have no measured PV temperature (empty or 0). "
+        "The NOCT model is used for T_cell in those records."
     )
 
 # ---------- Data tab
@@ -625,3 +656,23 @@ with tab_compare:
                     x="timestamp", y="Power (W)", color="Part"),
             width="stretch",
         )
+
+        # --- Step-by-step for one record
+        with st.expander("Step-by-step: total bifacial power for one record"):
+            options = {f"{ts:%d %b %Y %H:%M} (ID {rid})": idx
+                       for idx, ts, rid in zip(df.index, df["timestamp"], df["id"])}
+            choice = st.selectbox("Record", list(options.keys())[::-1], key="step_record")
+            row = df.loc[options[choice]]
+            t_note = "NOCT model" if row["t_cell_from_model"] else "measured"
+            steps = pd.DataFrame([
+                ("1", "T_cell (" + t_note + ")", f"{row['t_cell_est']:.2f} °C"),
+                ("2", "f_temp = 1 + γ_P/100 × (T_cell − 25)", f"{row['f_temp']:.4f}"),
+                ("", "f_derate (SEDA derating factor)", f"{row['f_derate']:.4f}"),
+                ("3", "P_MF = P_n,front × (GTI / 1000) × f_temp × f_derate", f"{row['p_mf']:.2f} W"),
+                ("4", "G_rear = GTI × α × VF", f"{row['g_rear']:.2f} W/m²"),
+                ("", "DBPG_est = φ_Pmax × (G_rear / 1000) × f_temp × f_derate", f"{row['dbpg_used']:.4f}"),
+                ("5", "P_BF = P_MF + P_n,front × DBPG_est", f"{row['p_dbpg']:.2f} W"),
+                ("", "Measured power on site", f"{row['power']:.2f} W"),
+                ("", "Deviation (measured − DBPG model)", f"{row['dev_dbpg']:.2f} W"),
+            ], columns=["Step", "Equation", "Value"])
+            st.dataframe(steps, hide_index=True, width="stretch")

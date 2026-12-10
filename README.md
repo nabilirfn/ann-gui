@@ -7,7 +7,7 @@ A Streamlit app that stores on-site solar measurements and compares three power 
 3. **DBPG model** estimate (bifacial)
 
 **Measured parameters stored:** GTI / Solar Irradiance, PV Temperature, Ambient Temperature,
-Voc, Vmp, Imp, Isc and Power, plus the optional DBPG estimate for each record.
+Voc, Vmp, Imp, Isc and Power.
 
 ## Models
 
@@ -20,33 +20,50 @@ f_g      = G / 1000
 f_temp_p = 1 + γ_P/100 × (T_pv − 25)
 ```
 
-### DBPG model
+### DBPG model (total bifacial power)
+
+The model follows the sequential order of the DBPG formula file:
 
 ```
-P_est(BF, DBPG model) = P_est(MF)(GTI, T_amb) + P_n(BF, front) × DBPG_est(DBPG model)
+1. T_cell     = measured PV temperature, or  T_amb + (NOCT − 20) / 800 × GTI
+2. f_temp     = 1 + γ_P/100 × (T_cell − 25)
+3. P_est(MF)  = P_n(BF, front) × (GTI / 1000) × f_temp × f_derate
+4. G_rear     = GTI × α × VF
+   DBPG_est   = φ_Pmax × (G_rear / 1000) × f_temp × f_derate
+5. P_est(BF)  = P_est(MF) + P_n(BF, front) × DBPG_est
 
-P_est(MF)(GTI, T_amb) = P_n(BF, front) × (GTI / 1000) × [1 + γ_P/100 × (T_cell − 25)]
-T_cell                = T_amb + (NOCT − 20) / 800 × GTI
+f_derate = f_mm × f_LID × f_age × f_clean × f_unshade     (optional SEDA derating factor)
 ```
-
-The first line is the formula from your project. The second and third lines are the monofacial
-part written out, because the project formula only says that it depends on GTI and ambient
-temperature.
 
 | Symbol | Meaning | Source in the app |
 |---|---|---|
-| P_STC | Module rated power at STC (W) | Sidebar (SEDA) |
+| P_STC | Module rated power at STC (W), used by SEDA | Sidebar (SEDA) |
 | f_mm, f_LID, f_age, f_clean, f_unshade | SEDA loss factors | Sidebar (SEDA) |
-| f_degrad | f_LID × f_age | Derived |
-| f_g | G / 1000 | Derived from measured irradiance |
-| f_temp_p | Temperature factor for power | Derived from measured PV temperature and γ_P |
+| f_degrad | f_LID × f_age (SEDA) | Derived |
+| f_g | G / 1000 (SEDA) | Derived from measured irradiance |
+| f_temp_p | Temperature factor of SEDA | Derived from measured PV temperature and γ_P |
 | γ_P | Power temperature coefficient (%/°C, negative) | Sidebar (Module) |
 | P_n,front | Nominal front power of the bifacial module (W) | Sidebar (DBPG) |
 | NOCT | Nominal operating cell temperature (°C) | Sidebar (DBPG) |
-| T_cell | Cell temperature estimated from T_amb and GTI | Derived |
-| P_MF | Monofacial power estimate | Derived |
-| DBPG_est | DBPG estimate, as a fraction of P_n,front (for example 0.08) | Saved per record, constant, or linear in GTI |
+| T_cell | Cell temperature: measured, or from the NOCT model | Data (`pv_temp`) or derived |
+| f_temp | Temperature correction factor of the DBPG model | Derived |
+| f_derate | SEDA derating factor, f_mm × f_LID × f_age × f_clean × f_unshade | Sidebar (tick box) |
+| P_MF | Front-side monofacial power | Derived |
+| G_rear | Irradiance reaching the rear side (W/m²) | Derived |
+| φ_Pmax | Bifaciality factor of Pmax | Sidebar (DBPG) |
+| α | Ground albedo | Sidebar (DBPG) |
+| VF | Rear-side view factor | Sidebar (DBPG) |
+| DBPG_est | Estimated dynamic bifacial power gain, as a fraction of P_n,front | Derived |
+| P_BF | Total bifacial power | Derived |
 | GTI | Irradiance on the module plane (W/m²) | The `irradiance` column |
+
+**Sidebar options of the DBPG model**
+
+- **Cell temperature T_cell:** *Measured PV temperature* uses the `pv_temp` column (default). Records where it is empty or 0 use the
+  NOCT model instead, and the app tells you how many. *NOCT model from T_amb and GTI* uses the model for every record.
+- **Apply the SEDA derating factor f_derate:** ticked by default. Untick it to use f_derate = 1.
+
+The comparison tab has a **Step-by-step** panel that shows every step above, with its value, for one chosen record.
 
 ## Module used (datasheet: LR8-66HGD-605M)
 
@@ -55,33 +72,26 @@ temperature.
 | P_STC / P_n,front | 605 W | SEDA and DBPG model |
 | Temperature coefficient of Pmax (γ_P) | −0.280 %/°C | SEDA and DBPG model |
 | NOCT | 45 °C (±2 °C) | DBPG model (cell temperature from T_amb) |
-| Bifaciality | 80 ± 5 % | Reference for the DBPG settings |
-| Rear side power gain (datasheet, referenced to the 610 W front) | 5, 10, 15, 20, 25 % | Range for DBPG_est (0.05 to 0.25) |
+| Bifaciality | 80 ± 5 % | φ_Pmax = 0.80 in the DBPG model |
+| Ground albedo α, rear-side view factor VF | 0.25 and 0.75 (from the DBPG formula file) | DBPG model |
+| Rear side power gain (datasheet, referenced to the 610 W front) | 5, 10, 15, 20, 25 % | Reference to compare with the DBPG_est shown in the Data tab |
 
 These are the sidebar defaults. The datasheet does not give f_mm, f_LID, f_age, f_clean, f_unshade or
-the DBPG settings, so those stay as placeholders to replace with your own site values.
+so those stay as placeholders to replace with your own site values. α and VF are the values given in the DBPG formula file.
 
 Quick check of the monofacial part against the datasheet: at NOCT conditions (800 W/m², 20 °C ambient),
 the model gives 605 × 0.8 × [1 − 0.0028 × (45 − 25)] = 456.9 W, close to the 460.5 W listed for the 605 W module.
 
 ### Assumptions to check
 
-- **Monofacial part:** the formula does not say how P_MF is obtained, so the app estimates the cell temperature from
-  ambient temperature with the NOCT relation and applies γ_P. If your project uses another
-  monofacial model, edit `add_estimates()` in `app.py`.
-- **DBPG_est:** treated as a fraction of P_n,front, so the gain term is P_n,front × DBPG_est in watts.
-  If your DBPG model gives the gain in another form, edit the "DBPG model" section in `add_estimates()`.
+- **DBPG model:** follows the DBPG formula file. α = 0.25 and VF = 0.75 are the values from that file. Replace them if your
+  site or installation changes.
+- **Constant α and VF:** they are single values from the sidebar and apply to every record. If you measure albedo or
+  the view factor for each time step, the model in `add_estimates()` can be changed to read them from columns.
+- **f_derate:** the DBPG model and SEDA share the same loss factors from the SEDA section of the sidebar.
 - **SEDA temperature factor:** `f_temp_p` is not defined in the formula supplied, so the app uses
   `1 + γ_P × (T_pv − 25)`.
-- The loss factors and DBPG settings in the sidebar are placeholders (see the module table above). Replace them with your own site values.
-
-### DBPG_est source (sidebar)
-
-| Option | Use when |
-|---|---|
-| Value saved with each record | You already have a DBPG estimate for every time step. Put it in the `dbpg_est` column. |
-| One constant value | The DBPG model gives a single gain for the whole data set. |
-| Linear in GTI: a + b × GTI | The DBPG model gives a gain that changes with irradiance. |
+- The loss factors (f_mm, f_LID, f_age, f_clean, f_unshade) in the sidebar are placeholders. Replace them with your own site values.
 
 ## What the app shows
 
@@ -102,12 +112,12 @@ estimates are derived when the page loads and are not stored in the database.
 ## CSV format
 
 ```
-timestamp,irradiance,pv_temp,ambient_temp,voc,vmp,imp,isc,power,dbpg_est
-2026-12-01 12:00:00,950,60.2,34.1,20.4,16.2,6.6,7.2,106.92,0.09
+timestamp,irradiance,pv_temp,ambient_temp,voc,vmp,imp,isc,power
+2026-12-01 12:00:00,950,60.2,34.1,20.4,16.2,6.6,7.2,106.92
 ```
 
-`power` is optional (if missing it is set to Vmp × Imp). `dbpg_est` is optional and is only used
-when the sidebar source is "Value saved with each record". The values in `sample_data.csv` are for demonstration only (a 605 W module on a clear day).
+`power` is optional (if missing it is set to Vmp × Imp). Older files that still have a `dbpg_est` column can be uploaded
+and the column is ignored. The values in `sample_data.csv` are for demonstration only (a 605 W module on a clear day).
 
 ## Time zone
 
