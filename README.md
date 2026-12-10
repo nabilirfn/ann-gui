@@ -85,7 +85,7 @@ the model gives 605 × 0.8 × [1 − 0.0028 × (45 − 25)] = 456.9 W, close to 
 
 ## What the app shows
 
-- **Data**: every record with the measured power, SEDA power, DBPG model power and the deviation of each (W and %). Choose **One date** (and optionally one time for a single record), **Date range** or **All data**.
+- **Data**: every record with the measured power, SEDA power, DBPG model power and the deviation of each (W and %).
 - **Add Data**: enter one reading.
 - **Upload CSV**: bulk import (template provided; see `sample_data.csv`).
 - **Measured vs SEDA vs DBPG**:
@@ -133,7 +133,7 @@ It is meant for use after the measurements are saved and the estimates are shown
 | Parameters | The sidebar values used for the estimates (module datasheet values, site factors and DBPG settings) |
 | Chart | Line chart of measured, SEDA and DBPG model power over time |
 
-The Data tab button follows the filter you choose (one date, one record, a date range or all data). The button in the comparison tab exports all records.
+The Data tab button follows the date range you pick. The button in the comparison tab exports all records.
 
 ## Keep your data permanently (PostgreSQL / Supabase)
 

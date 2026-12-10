@@ -492,26 +492,11 @@ with tab_view:
     if df.empty:
         st.info("No data yet. Add data from the 'Add Data' or 'Upload CSV' tab.")
     else:
-        dates = sorted(df["timestamp"].dt.date.unique(), reverse=True)  # newest first
-        view = st.radio("Show", ["One date", "Date range", "All data"], horizontal=True, key="view_mode")
-
-        if view == "One date":
-            c1, c2 = st.columns(2)
-            day = c1.selectbox("Date", dates, key="view_day",
-                               format_func=lambda x: x.strftime("%d %b %Y (%A)"))
-            fdf = df[df["timestamp"].dt.date == day]
-            times = ["All times"] + [ts.strftime("%H:%M") for ts in fdf["timestamp"]]
-            pick = c2.selectbox("Time (Malaysia time)", times, key="view_time")
-            if pick != "All times":
-                fdf = fdf[fdf["timestamp"].dt.strftime("%H:%M") == pick]
-        elif view == "Date range":
-            min_d, max_d = dates[-1], dates[0]
-            rng = st.date_input("Date range", (min_d, max_d), min_value=min_d, max_value=max_d)
-            if isinstance(rng, tuple) and len(rng) == 2:
-                mask = (df["timestamp"].dt.date >= rng[0]) & (df["timestamp"].dt.date <= rng[1])
-                fdf = df[mask]
-            else:
-                fdf = df
+        min_d, max_d = df["timestamp"].dt.date.min(), df["timestamp"].dt.date.max()
+        rng = st.date_input("Date range", (min_d, max_d), min_value=min_d, max_value=max_d)
+        if isinstance(rng, tuple) and len(rng) == 2:
+            mask = (df["timestamp"].dt.date >= rng[0]) & (df["timestamp"].dt.date <= rng[1])
+            fdf = df[mask]
         else:
             fdf = df
 
