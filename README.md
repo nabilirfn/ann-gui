@@ -1,4 +1,4 @@
-# ☀️ Solar Bifacial PV Database
+# ☀️ Solar PV Database: Measured vs SEDA vs DBPG
 
 A Streamlit app that stores on-site solar measurements and compares three power values for every record:
 
@@ -113,7 +113,9 @@ when the sidebar source is "Value saved with each record". The values in `sample
 
 All times in the app are **Malaysia time (UTC+8)**, even though Streamlit Cloud runs on UTC.
 
-- The **Add Data** form pre-fills the date and time with the current Malaysia time.
+- The **Add Data** tab pre-fills the date and time with the current Malaysia time only once, when you open it.
+  After that they stay exactly as you set them (they never jump back to the current time), also after saving a record.
+  The **Use current Malaysia time** button puts the current time back if you want it.
 - Whatever time you pick is saved and shown as Malaysia time, with no shifting. The time columns and chart axes are labelled "Malaysia, UTC+8".
 - In an uploaded CSV, plain timestamps such as `2026-12-01 13:00:00` are read as Malaysia time. A timestamp that
   carries a time zone (for example `2026-12-01T05:00:00Z`) is converted to Malaysia time.

@@ -396,12 +396,27 @@ tab_view, tab_add, tab_upload, tab_compare = st.tabs(
 # ---------- Add data
 with tab_add:
     st.subheader("Enter one measurement")
-    st.caption(f"Malaysia time now: {now_my():%d %b %Y, %H:%M} (UTC+8). Every time you enter is saved and shown as Malaysia time.")
-    with st.form("add_form", clear_on_submit=True):
-        c1, c2 = st.columns(2)
-        d = c1.date_input("Date", now_my().date())
-        t = c2.time_input("Time (Malaysia time)", now_my().time().replace(second=0, microsecond=0), step=60)
+    # The date and time sit outside the form and are pre-filled only ONCE. They keep whatever you set and
+    # never jump back to the current time (a default that changes on every rerun resets the widget).
+    if "add_date" not in st.session_state:
+        st.session_state["add_date"] = now_my().date()
+    if "add_time" not in st.session_state:
+        st.session_state["add_time"] = now_my().time().replace(second=0, microsecond=0)
 
+    def _set_now():
+        st.session_state["add_date"] = now_my().date()
+        st.session_state["add_time"] = now_my().time().replace(second=0, microsecond=0)
+
+    st.markdown("**1. Date and time of the measurement (Malaysia time, UTC+8)**")
+    c1, c2, c3 = st.columns(3)
+    d = c1.date_input("Date", key="add_date")
+    t = c2.time_input("Time", key="add_time", step=60)
+    c3.write("")
+    c3.button("Use current Malaysia time", on_click=_set_now)
+    st.caption(f"Malaysia time now: {now_my():%d %b %Y, %H:%M}. The date and time above stay exactly as you set them.")
+
+    st.markdown("**2. Measurements**")
+    with st.form("add_form", clear_on_submit=True):
         c1, c2, c3 = st.columns(3)
         irr = c1.number_input(LABELS["irradiance"], 0.0, 1500.0, step=1.0)
         pvt = c2.number_input(LABELS["pv_temp"], -20.0, 120.0, step=0.1)
